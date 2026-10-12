@@ -372,6 +372,8 @@ struct mwl_priv {
 	u32 feature;
 };
 
+#define MWL_CMD_BUF_SIZE 0x4000
+
 struct beacon_info {
 	bool valid;
 	/* of the elements the BSS has to be set up again for */
