@@ -515,6 +515,13 @@ int pcie_8864_tx_init(struct ieee80211_hw *hw)
 	struct ieee80211_tx_info *tx_info = IEEE80211_SKB_CB(&skb);
 	int rc;
 
+	/* Fields after the driver's own data are still used: the vif by
+	 * tx_del_pkts_via_vif() and the key by pcie_tx_skb().
+	 */
+	BUILD_BUG_ON(sizeof(struct pcie_tx_ctrl) >
+		     offsetof(struct ieee80211_tx_info, control.vif) -
+		     offsetof(struct ieee80211_tx_info, driver_data));
+
 	if (sizeof(struct pcie_tx_ctrl) >
 	    sizeof(tx_info->driver_data)) {
 		wiphy_err(hw->wiphy, "driver data is not enough: %zu (%zu)\n",
@@ -704,12 +711,9 @@ void pcie_8864_tx_xmit(struct ieee80211_hw *hw,
 		mgmtframe = true;
 		mgmt = (struct ieee80211_mgmt *)skb->data;
 	} else {
-		u16 pkt_type;
 		struct mwl_sta *sta_info;
 
-		pkt_type = be16_to_cpu(*((__be16 *)
-			&skb->data[ieee80211_hdrlen(wh->frame_control) + 6]));
-		if (pkt_type == ETH_P_PAE) {
+		if (skb->protocol == cpu_to_be16(ETH_P_PAE)) {
 			index = IEEE80211_AC_VO;
 			eapol_frame = true;
 		}
