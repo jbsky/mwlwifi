@@ -680,12 +680,26 @@ static void pcie_timer_routine(struct ieee80211_hw *hw)
 
 static void pcie_8997_tx_return_pkts(struct ieee80211_hw *hw)
 {
+	struct mwl_priv *priv = hw->priv;
+	struct pcie_priv *pcie_priv = priv->hif.priv;
+	int num;
+
 	pcie_8997_tx_done((unsigned long)hw);
+
+	for (num = 0; num < PCIE_NUM_OF_DESC_DATA; num++)
+		ieee80211_purge_tx_queue(hw, &pcie_priv->txq[num]);
 }
 
 static void pcie_8864_tx_return_pkts(struct ieee80211_hw *hw)
 {
+	struct mwl_priv *priv = hw->priv;
+	struct pcie_priv *pcie_priv = priv->hif.priv;
+	int num;
+
 	pcie_8864_tx_done((unsigned long)hw);
+
+	for (num = 0; num < PCIE_NUM_OF_DESC_DATA; num++)
+		ieee80211_purge_tx_queue(hw, &pcie_priv->txq[num]);
 }
 
 static struct device_node *pcie_get_device_node(struct ieee80211_hw *hw)
