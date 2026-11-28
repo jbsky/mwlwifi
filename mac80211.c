@@ -888,6 +888,22 @@ static int mwl_mac80211_set_key(struct ieee80211_hw *hw,
 			break;
 		}
 
+		/* a mesh peer's group key needs a key slot of its own: reserve
+		 * a station id, so that no station gets that slot */
+		if (priv->open_fw && sta &&
+		    vif->type == NL80211_IFTYPE_MESH_POINT &&
+		    !(key->flags & IEEE80211_KEY_FLAG_PAIRWISE)) {
+			sta_info = mwl_dev_get_sta(sta);
+			if (!sta_info->grp_stnid)
+				sta_info->grp_stnid =
+					utils_assign_stnid(priv, mwl_vif->macid,
+							   sta->aid ? : 1);
+			/* Without a slot, the key would go to the one of the
+			 * BSS: leave it to mac80211.
+			 */
+			if (!sta_info->grp_stnid)
+				return -ENOSPC;
+		}
 		rc = mwl_fwcmd_update_encryption_enable(hw, vif, addr,
 							encr_type);
 		if (rc)
@@ -1024,8 +1040,10 @@ static int mwl_mac80211_sta_remove(struct ieee80211_hw *hw,
 
 	mwl_hif_set_sta_id(hw, sta, sta_info->link_sta_mode, false);
 
-	if (priv->chip_type != MWL8964)
+	if (priv->chip_type != MWL8964) {
 		utils_free_stnid(priv, sta_info->stnid);
+		utils_free_stnid(priv, sta_info->grp_stnid);
+	}
 	if (vif->type == NL80211_IFTYPE_STATION)
 		utils_free_stnid(priv, sta_info->sta_stnid);
 
