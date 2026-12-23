@@ -1,132 +1,185 @@
 # mwlwifi
-mac80211 driver for the Marvell 88W8x64 802.11ac chip
 
-## Building mwlwifi With OpenWrt/LEDE
-[See building for OpenWrt](docs/OPENWRT.md)
+Linux mac80211 driver for Marvell's 802.11ac chips 88W8864, 88W8964, 88W8897 and 88W8997 on PCIe.
+The first two are the main radios of the Linksys WRT1200AC, WRT1900AC, WRT1900ACS, WRT3200ACM and
+WRT32X.
 
+> **This branch is a draft ([#434](https://github.com/kaloz/mwlwifi/pull/434)).  On a WRT1900AC
+> there is a good chance that it does not work as it is:** this revision has not run on an 88W8864
+> yet, the chip of the WRT1200AC, WRT1900AC and WRT1900ACS.  Earlier revisions have.
 
-### Special Considerations
-* After driver 10.3.0.17-20160603, [MAX-MPDU-7991] should be removed from vht_capab command of hostapd.
+## What works on which chip
 
-* Hostpad must include the following commit for 160 MHz operation:
-    ```
-    commit 03a72eacda5d9a1837a74387081596a0d5466ec1
-    Author: Jouni Malinen <jouni@qca.qualcomm.com>
-    Date:   Thu Dec 17 18:39:19 2015 +0200
-    
-    VHT: Add an interoperability workaround for 80+80 and 160 MHz channels
+| | 88W8864 | 88W8964 | 88W8897 | 88W8997 |
+|---|---|---|---|---|
+| Routers in OpenWrt | WRT1200AC, WRT1900AC v1 and v2, WRT1900ACS | WRT3200ACM, WRT32X | none | none |
+| Firmware | the [open one](#open-firmware), required | Marvell's, or the [open one](#open-firmware) | Marvell's | Marvell's |
+| 802.11s mesh, encrypted by the chip | **mesh ready** | **mesh ready** with the open firmware | no | never tried |
+| Access points, client, WDS | yes | yes | never tried | never tried |
+| Widest channel | 80 MHz | 160 MHz | 80 MHz | 80 MHz |
+| Encrypted by the chip | WEP, TKIP, CCMP | WEP, TKIP, CCMP, CCMP-256, GCMP, GCMP-256 | WEP, TKIP, CCMP | WEP, TKIP, CCMP |
+| Beacons built by mac80211 | yes | with the open firmware | no | no |
 
-    Number of deployed 80 MHz capable VHT stations that do not support 80+80
-    and 160 MHz bandwidths seem to misbehave when trying to connect to an AP
-    that advertises 80+80 or 160 MHz channel bandwidth in the VHT Operation
-    element. To avoid such issues with deployed devices, modify the design
-    based on newly proposed IEEE 802.11 standard changes.
+"Never tried" means that nobody working on this branch owns the chip: the code is compiled, nothing
+more.
 
-    This allows poorly implemented VHT 80 MHz stations to connect with the
-    AP in 80 MHz mode. 80+80 and 160 MHz capable stations need to support
-    the new workaround mechanism to allow full bandwidth to be used.
-    However, there are more or less no impacted station with 80+80/160
-    capability deployed.
+### Limits
 
-    Signed-off-by: Jouni Malinen jouni@qca.qualcomm.com
+**All chips.**  A radio has one channel at a time: its access points, its meshes and its client
+share it.  A radio takes 16 interfaces, of which at most four meshes and one client.  TKIP is held
+to 54 Mbit/s by the 802.11n standard, and deprecated.
 
-    Note: After hostapd package 2016-06-15, this commit is already included.
-    ```
+**88W8864.**  The driver refuses Marvell's firmware, and any open one older than 7.2.240.14: without
+`bin/firmware/88W8864.bin` of this tree the radios do not start.  No 160 MHz and no MU-MIMO.
 
-* In order to let STA mode to support 160 MHz operation, mac80211 package should be 2016-10-08 or later.
+**88W8964.**  With Marvell's firmware, the one in this tree, a mesh interface is refused: that
+firmware takes the group frames of a mesh peer for those of a foreign network.  With the open
+one a radio takes up to 18 mesh peers; its clients use the same places, so that a radio with many
+clients takes fewer.  With both firmwares:
 
-* WiFi device does not use HT rates when using TKIP as the encryption cipher. If you want to have good performance, please use AES only.
+- the transmit power comes from the calibration data of the router, a setting made with `iw` or LuCI
+  changes nothing;
+- an interface added while others are in use may stop their reception until they start again: seen now
+  and then with an address of the router's own range, as OpenWrt gives them, always with a foreign one;
+- the RTS threshold has no effect on aggregates, and the 5 GHz radio does not work with a single
+  antenna;
+- the number of antennas is the one of the device tree: `iw phy set antenna` is not supported;
+- radar detection and MU-MIMO with several clients are not proven: the test bench has no radar, and
+  one client only that has MU-MIMO.
 
-* DTS parameters for mwlwifi driver (pcie@X,0):
-    ```sh
-    #Disable 2g band
-    marvell,2ghz = <0>;
+With Marvell's firmware, renewing the pairwise key of a client (`wpa_ptk_rekey`, off by default)
+stops its traffic; the open firmware corrects that from 9.3.240.6 on.
 
-    #Disable 5g band
-    marvell,5ghz = <0>;
-    
-    #Specify antenna number, default is 4x4. For WRT1200AC, you must set these values to 2x2.
-    marvell,chainmask = <4 4>;
-    
-    #Specify external power table. If your device needs external power table, you must provide the power table via this parameter, otherwise the Tx power will be pretty low.
-    marvell,powertable
-    ```
+**88W8897.**  Marvell's firmware only.  A mesh interface is refused.
 
-    To see if your device needs/accepts an external power table or not, run the following:
-    ```sh
-    cat /sys/kernel/debug/ieee80211/phy0/mwlwifi/info
-    ```
-    
-    You should see a line in the results which looks like the following:
-    ```sh
-    power table loaded from dts: no
-    ```
+**88W8997.**  Marvell's firmware only.  The driver accepts a mesh interface, as it always has.
 
-    If it is "no", it does not allow you to load external power table (for newer devices due to FCC regulations). If it is "yes", you must provide power table in DTS file (for older devices).
+## Open firmware
 
-* Changing interrupt to different CPU cores:
-    ```sh
-    #Use CPU0:
-    echo 1 > /proc/irq/irq number of phy0 or phy1/smp_affinity
+The 88W8864 and the 88W8964 each have an open-source firmware (GPL-2.0), that anyone can read, build
+and change:
 
-    #Use CPU1:
-    echo 2 > /proc/irq/irq number of phy0 or phy1/smp_affinity
-    ```
+| Chip | Source | In this tree |
+|---|---|---|
+| 88W8864 | [88w8864-open](https://github.com/jbsky/88w8864-open), 7.2.240.x | yes, `bin/firmware/88W8864.bin` |
+| 88W8964 | [88w8964-open](https://github.com/jbsky/88w8964-open), 9.3.240.x | no, `bin/firmware/88W8964.bin` is Marvell's |
 
-* Note for DFS of WRT3200ACM (88W8964):
+The driver finds out by itself which one it runs:
 
-    All WRT3200ACM devices are programmed with device power table. Mwlwifi driver will base on region code to set country code for your device and it will not allow you to change country code. There are another wifi (phy2) on WRT3200ACM which is not mwlwifi. It will allow you to change country code. Under this case, country code setting will be conflicted and it will let DFS can't work.
+```sh
+dmesg | grep -E 'firmware version|beacons built'
+```
 
-    There are two ways to resolve this problem:
-    * Please don't change country code and let mwlwifi set it for you.
-    * Remove phy2. Under this case, even though you change country code, mwlwifi will reject it. Because phy2 is not existed, country code setting won't be conflicted. To do this, run the following commands (for OpenWrt/LEDE):
-    
-        ```sh
-        opkg remove kmod-mwifiex-sdio
-        opkg remove mwifiex-sdio-firmware
-        reboot
-        ```
+To change the firmware, replace `/lib/firmware/mwlwifi/88W8x64.bin`, then switch the router off and
+on again: a reboot does not reset the radios.
 
-    The better way is let mwlwifi set country code for you.
+## Install
 
-## Replacing mwlwifi on a Current OpenWrt/LEDE Build
+Ready-made OpenWrt packages, with the way back to OpenWrt's own:
+[openwrt-mwlwifi](https://github.com/jbsky/openwrt-mwlwifi).
 
-1. Establish a symbolic link to your working mwlwifi directory with current mwlwifi package name under directory "dl":
-    ```sh
-    ls -l mwlwifi*
-    ```
+To build this tree, see [docs/OPENWRT.md](docs/OPENWRT.md).
 
-    You should see something like the following:
-    ```sh
-    lrwxrwxrwx 1 dlin dlin      48  mwlwifi-10.3.2.0-20170110 -> /home/dlin/home2/projects/github/mwlwifi
+## Configure
 
-    -rw-r--r-- 1 dlin dlin 4175136  mwlwifi-10.3.2.0-20170110.tar.xz
-    ```
+### A mesh in OpenWrt
 
-2. Back up original mwlwifi package and tar your working mwlwifi to replace original mwlwifi package:
+The `wpad-basic` package that OpenWrt installs has no mesh.  Replace it with `wpad-mesh-mbedtls`, then
+in `/etc/config/wireless`:
 
-    ```sh
-    tar Jcvf mwlwifi-10.3.2.0-20170110.tar.xz mwlwifi-10.3.2.0-20170110/.
-    ```
+```
+config wifi-iface 'mesh0'
+	option device 'radio0'
+	option network 'lan'
+	option mode 'mesh'
+	option mesh_id 'my-mesh'
+	option encryption 'sae'
+	option key 'a long passphrase'
+```
 
-3. You can use `make V=s` to build the whole image or `make V=s package/kernel/mwlwifi/compile` to build mwlwifi package. The generated whole image or mwlwifi package can be found under directory "bin".
+All the nodes need the same `mesh_id`, key, channel and width.
 
-Due to package version being the same as previous one, you need to add option `--force-reinstall` when you use `opkg` to update mwlwifi package on your device.
+### Country and DFS on the WRT3200ACM and WRT32X
 
-## Monitor interface for debug
+These routers carry their region in their calibration data.  The driver sets the country from it and
+refuses another one.  Their third radio belongs to another driver, mwifiex, and may ask for another
+country: the two then disagree, Linux keeps no radar rules, and no access point starts on a DFS
+channel.  `iw reg get` shows it: `country 98: DFS-UNSET`.  Give the third radio the same country, in
+`/etc/modules.d/mwifiex-sdio`, then reboot:
 
-1. Create moinitor interface mon0:
-    ```sh
-    iw wlan0/wlan1 interface add mon0 type monitor
-    ifconfig mon0 up
-    ```
+```
+mwifiex reg_alpha2=FR
+mwifiex_sdio
+```
 
-2. Use tcpdump to dump dhcp packets:
-    ```sh
-    tcpdump -vvvi mon0 -n port 67 and port 68
-    ```
+### Ciphers
 
-3. Use tcpdump to dump icmp packets:
-    ```sh
-    tcpdump -vvvi mon0 icmp
-    ```
+With TKIP and WEP the 802.11n and 802.11ac rates are not used.  Choose CCMP (AES) or better.
+
+### Device tree
+
+In the PCIe node of the radio:
+
+| Property | Use |
+|---|---|
+| `marvell,2ghz = <0>;` | no 2.4 GHz |
+| `marvell,5ghz = <0>;` | no 5 GHz |
+| `marvell,chainmask = <2 2>;` | antennas for transmission and reception, 4 and 4 by default; the WRT1200AC needs 2 and 2 |
+| `marvell,powertable { ... };` | power table, for the older devices that have none in their calibration data |
+
+## Look inside
+
+Each radio has a directory `/sys/kernel/debug/ieee80211/phy*/mwlwifi/`:
+
+| File | Content |
+|---|---|
+| `hostcmd_stats` | the commands sent to the firmware, those it refused and those it did not answer |
+| `vif`, `sta`, `ampdu` | interfaces, stations and aggregation sessions |
+| `tx_status`, `rx_status` | state of the queues, counters of reception |
+| `tx_hist`, `ba_hist` | rates used, losses in the aggregates |
+
+On an 88W8964 do not read `info` while the radio is in use: it stops the radio until the next power
+cycle.
+
+A monitor interface shows what is on the air:
+
+```sh
+iw phy phy0 interface add mon0 type monitor
+ip link set mon0 up
+tcpdump -i mon0 -n
+```
+
+## Report a problem
+
+Give the router, the version of OpenWrt, what you tried, and the output of
+
+```sh
+dmesg | grep -E 'mwlwifi|ieee80211 phy'
+cat /sys/kernel/debug/ieee80211/phy*/mwlwifi/hostcmd_stats
+```
+
+## Thanks
+
+To **David Lin**, who wrote this driver at Marvell and published it, with **Jinhua**; and to
+**Imre Kaloz**, who has hosted and maintained it since.
+
+To everyone whose code is in it: Aaron Thompson, Alan Kay, Amedeo Baragiola, Anders Kaseorg, Andrea
+Pesaresi, Bjørn Mork, Boris Krasnovskiy, Grzegorz Piszczek, Jose Olivera, Nevo Hed, Qingfang Deng,
+Ralph Sennhauser, Robert Marko, Rosen Penev, schm0, Sebastian Gottschall, Stefan Kalscheuer and
+Stuart B. Wilkins.
+
+To everyone who proposed changes or published patches for it: Alex Rau, Christian Marangi, Gabe
+Rodriguez, Hauke Mehrtens, Henrique (hdiniz), Leif Davisson, Luis Rivas Vañó, M. Zafer Yahsi, Mark
+(mmilburn), Milo (iitalics), patrikx3, Rob Mosher, Robert Peerenboom, Rudy Andram, TheHumanoid and
+Tiago Gaspar.
+
+To those who tested the open firmware or kept asking for a mesh: Stefan Kalscheuer and Alex Rau
+again, Damien Mascord, Michele Salerno, belzebub40k, giig1967g and olimpiumarius.
+
+And to all who report problems and answer questions, here and in OpenWrt.
+
+## License
+
+The driver is under the GNU General Public License, version 2: see the head of each file.  Marvell's
+firmware images in `bin/firmware` come with their own terms, `bin/firmware/Marvell_license.txt`.
+The open 88W8864 firmware is under the GPL-2.0.
